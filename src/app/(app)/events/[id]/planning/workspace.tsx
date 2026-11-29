@@ -1,17 +1,18 @@
 import Link from "next/link";
-import { ExternalLink, Trophy } from "lucide-react";
+import { ExternalLink, ThumbsDown, ThumbsUp, Trophy, X } from "lucide-react";
 import type { PlanningData, PlanningOption } from "@/lib/planning";
 import { DEFAULT_PLUS_PLUS_UPLIFT, researchContext } from "@/lib/planning";
 import { buildResearchBrief } from "@/lib/research";
 import { explain } from "@/lib/ranking";
-import { WEIGHT_LABELS } from "@/lib/defaults";
+import { PRIORITY_PRESETS, WEIGHT_LABELS } from "@/lib/defaults";
+import { autoResearchConfig } from "@/lib/anthropic";
 import { EVENT_STATUS_LABEL } from "@/lib/labels";
 import { formatAed } from "@/lib/calc/money";
-import { cancelPlannedEvent, removeOption, restoreOption, toggleShortlist } from "@/app/actions/planning";
+import { cancelPlannedEvent, moreLikeOption, removeOption, removeSignal, restoreOption, toggleShortlist } from "@/app/actions/planning";
 import { Badge, Card, EmptyState, PageHeader, SourceBadge, cn, type SourceKind } from "@/components/ui";
 import { MapSearch } from "./map-search";
-import { ResearchImport } from "./research-import";
-import { LibraryAddForm, OptionEditForm, RejectForm, RequirementsEditForm } from "./small-forms";
+import { AutoResearch, ResearchImport } from "./research-import";
+import { LibraryAddForm, OptionEditForm, PrioritiesForm, RejectForm, RequirementsEditForm } from "./small-forms";
 
 type Tab = "compare" | "research" | "requirements";
 
@@ -20,8 +21,17 @@ const priceKind = (src: string | null): SourceKind =>
 
 const ORIGIN: Record<string, string> = { osm: "OpenStreetMap", claude_import: "Claude research", library: "Venue library", manual: "Added by hand" };
 
-function CheckChip({ label, c }: { label: string; c: "pass" | "fail" | "unknown" }) {
+function CheckChip({ label, c }: { label: string; c: "pass" | "fail" | "unknown" | "off" }) {
+  if (c === "off") return <Badge tone="neutral">– {label} (not used)</Badge>;
   return <Badge tone={c === "pass" ? "good" : c === "fail" ? "bad" : "neutral"}>{c === "pass" ? "✓" : c === "fail" ? "✕" : "?"} {label}</Badge>;
+}
+
+const RULE_LABEL: Record<string, string> = { preference: "taxi limit is a preference", strict: "taxi limit is strict", ignore: "distance ignored" };
+
+function presetKeyOf(w: unknown) {
+  if (!w) return "company";
+  const hit = Object.entries(PRIORITY_PRESETS).find(([, p]) => p.weights && JSON.stringify(p.weights) === JSON.stringify(w));
+  return hit ? hit[0] : "custom";
 }
 
 function HiddenIds({ o }: { o: PlanningOption }) {
@@ -174,6 +184,10 @@ function OptionDetails({ o, rank, editable, isTop }: { o: PlanningOption; rank: 
                 <HiddenIds o={o} />
                 <button className={o.c.shortlisted ? "btn-secondary" : "btn-primary"}>{o.c.shortlisted ? "Remove from shortlist" : "Add to shortlist"}</button>
               </form>
+              <form action={moreLikeOption}>
+                <HiddenIds o={o} />
+                <button className="btn-secondary"><ThumbsUp size={14} aria-hidden /> More like this</button>
+              </form>
               <form action={removeOption}>
                 <HiddenIds o={o} />
                 <button className="btn-ghost">Remove from comparison</button>
@@ -212,8 +226,23 @@ function OptionDetails({ o, rank, editable, isTop }: { o: PlanningOption; rank: 
   );
 }
 
-export function PlanningWorkspace({ data, tab, editable, created }: { data: PlanningData; tab: Tab; editable: boolean; created: boolean }) {
-  const { event: e, settings: s, req, options, rejected } = data;
+function TasteChip({ id, eventId, label, hint }: { id: string; eventId: string; label: string; hint: string | null }) {
+  return (
+    <form action={removeSignal} className="inline-flex">
+      <input type="hidden" name="id" value={id} />
+      <input type="hidden" name="eventId" value={eventId} />
+      <span className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-2 py-0.5 pr-1 pl-2.5 text-xs" title={hint ?? undefined}>
+        {label}
+        <button className="rounded-full p-0.5 hover:bg-border" aria-label={`Forget ${label}`}><X size={12} aria-hidden /></button>
+      </span>
+    </form>
+  );
+}
+
+export function PlanningWorkspace({ data, tab, editable, created, more = false }: { data: PlanningData; tab: Tab; editable: boolean; created: boolean; more?: boolean }) {
+  const { event: e, settings: s, req, options, rejected, weights } = data;
+  const presetKey = presetKeyOf(e.rankingWeights);
+  const presetLabel = presetKey === "custom" ? "Custom priorities" : PRIORITY_PRESETS[presetKey].label;
   const eligible = options.filter((o) => o.eligible);
   const notEligible = options.filter((o) => !o.eligible);
   const top = eligible[0];
@@ -230,7 +259,10 @@ export function PlanningWorkspace({ data, tab, editable, created }: { data: Plan
         description={
           <span className="inline-flex flex-wrap items-center gap-2">
             <Badge tone="accent">{EVENT_STATUS_LABEL[e.status]}</Badge>
-            <span>{req.headcount} people · {formatAed(req.budgetPerPersonAed, { decimals: 0 })} pp all-in · taxi ≤ {formatAed(e.maxTaxiFareAed ?? s.taxiLimitOneWayAed, { decimals: 0 })} · {req.radiusKm} km</span>
+            <span>
+              {req.headcount} people · {formatAed(req.budgetPerPersonAed, { decimals: 0 })} pp all-in ·{" "}
+              {req.taxiRule === "ignore" ? "distance ignored" : `taxi ≤ ${formatAed(e.maxTaxiFareAed ?? s.taxiLimitOneWayAed, { decimals: 0 })} (${req.taxiRule === "strict" ? "strict" : "preference"}) · ${req.radiusKm} km`}
+            </span>
             {e.preferredDate && <span>· {e.preferredDate}</span>}
           </span>
         }
@@ -254,6 +286,23 @@ export function PlanningWorkspace({ data, tab, editable, created }: { data: Plan
 
       {tab === "compare" && (
         <div className="space-y-4">
+          {/* Uncontrolled on purpose: it stays open after saving, so the confirmation is visible. */}
+          <details className="rounded-xl border border-border bg-surface">
+            <summary className="flex cursor-pointer flex-wrap items-center justify-between gap-2 p-4 text-sm">
+              <span className="font-semibold">Priorities</span>
+              <span className="text-muted">
+                {presetLabel} · {RULE_LABEL[req.taxiRule ?? "preference"]} · {req.taxiRiders ?? req.headcount} of {req.headcount} claim taxis{" "}
+                <span className="text-accent">Change</span>
+              </span>
+            </summary>
+            <div className="border-t border-border p-4">
+              {editable ? (
+                <PrioritiesForm eventId={e.id} current={weights} presetKey={presetKey} taxiRule={req.taxiRule ?? "preference"} taxiRiders={req.taxiRiders ?? req.headcount} headcount={req.headcount} />
+              ) : (
+                <p className="text-sm text-muted">Only Admins and Organizers can change priorities.</p>
+              )}
+            </div>
+          </details>
           {options.length === 0 ? (
             <EmptyState title="No options yet" action={<Link href={`/events/${e.id}?tab=research`} className="btn-primary">Start research</Link>}>
               Find venues with the map search or Claude research, or add venues from the library.
@@ -334,7 +383,7 @@ export function PlanningWorkspace({ data, tab, editable, created }: { data: Plan
         </div>
       )}
 
-      {tab === "research" && <ResearchTab data={data} editable={editable} venueBudgetPp={venueBudgetPp} />}
+      {tab === "research" && <ResearchTab data={data} editable={editable} venueBudgetPp={venueBudgetPp} more={more} />}
 
       {tab === "requirements" && (
         <Card>
@@ -366,6 +415,9 @@ export function PlanningWorkspace({ data, tab, editable, created }: { data: Plan
               mandatoryCategories: e.mandatoryCategories,
               instructions: e.instructions ?? "",
               allowRevisits: e.allowRevisits,
+              taxiRule: e.taxiRule,
+              taxiRiders: e.taxiRiders,
+              tasteNotes: e.tasteNotes ?? "",
             }}
           />
         </Card>
@@ -375,8 +427,12 @@ export function PlanningWorkspace({ data, tab, editable, created }: { data: Plan
 }
 
 
-async function ResearchTab({ data, editable, venueBudgetPp }: { data: PlanningData; editable: boolean; venueBudgetPp: number }) {
-  const { event: e, settings: s, req } = data;
+async function ResearchTab({ data, editable, venueBudgetPp, more }: { data: PlanningData; editable: boolean; venueBudgetPp: number; more: boolean }) {
+  const { event: e, settings: s, req, signals, weights } = data;
+  const liked = signals.filter((x) => x.kind === "like");
+  const disliked = signals.filter((x) => x.kind === "dislike");
+  const auto = autoResearchConfig();
+  const budgetFirst = weights.budget >= 40 && weights.budget >= Math.max(weights.location, weights.preferences, weights.ratings, weights.suitability, weights.history);
   const ctx = await researchContext(e.id);
   if (!editable) return <p className="text-sm text-muted">Only Admins and Organizers can run research.</p>;
   const brief = buildResearchBrief({
@@ -401,11 +457,48 @@ async function ResearchTab({ data, editable, venueBudgetPp }: { data: PlanningDa
     instructions: [e.instructions, e.transportNotes].filter(Boolean).join(". ") || null,
     excludedVenues: e.allowRevisits ? [] : ctx.excluded.map((x) => x.name),
     alreadyConsidered: ctx.considered.map((x) => x.name),
+    taxiRule: req.taxiRule,
+    taxiRiders: req.taxiRiders,
+    budgetFirst,
+    tasteNotes: e.tasteNotes,
+    liked: liked.map((x) => ({ name: x.name, descriptor: x.descriptor })),
+    disliked: disliked.map((x) => ({ name: x.name, descriptor: x.descriptor, reason: x.reason })),
   });
   const known = (l: { name: string; key: string; externalId: string | null }[]) => l.map((x) => ({ name: x.name, key: x.key, externalId: x.externalId }));
   return (
     <div className="space-y-4">
-      <Card title="1. Search the map (free, automatic)">
+      {(liked.length > 0 || disliked.length > 0) && (
+        <Card title="Your taste so far">
+          <div className="space-y-2 text-sm">
+            {liked.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-good"><ThumbsUp size={14} aria-hidden /> More like:</span>
+                {liked.map((x) => <TasteChip key={x.id} id={x.id} eventId={e.id} label={x.name} hint={x.descriptor} />)}
+              </div>
+            )}
+            {disliked.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1 text-muted"><ThumbsDown size={14} aria-hidden /> Not for us:</span>
+                {disliked.map((x) => <TasteChip key={x.id} id={x.id} eventId={e.id} label={x.name} hint={x.reason ?? x.descriptor} />)}
+              </div>
+            )}
+            <p className="text-xs text-muted">Research avoids places like the ones you skipped and looks for more like the ones you liked. The comparison also scores them this way.</p>
+          </div>
+        </Card>
+      )}
+      {auto.configured ? (
+        <Card title="Find suggestions with Claude (automatic)">
+          <AutoResearch eventId={e.id} categories={e.activityCategories} tasteNotes={e.tasteNotes ?? ""} likedCount={liked.length} startWithSimilar={more} />
+        </Card>
+      ) : (
+        <Card title="One-click research with Claude">
+          <p className="text-sm text-muted">
+            Not switched on yet. When an Anthropic API key is added in Netlify (environment variable <code>ANTHROPIC_API_KEY</code>), Claude can research and
+            regenerate tailored suggestions here with one click. Until then, use “Research with Claude” below (copy and paste).
+          </p>
+        </Card>
+      )}
+      <Card title="Search the map (free)">
         <p className="mb-4 text-sm text-muted">Finds real places around the starting point on OpenStreetMap, with the estimated taxi fare for each. Pick the promising ones to compare.</p>
         <MapSearch
           eventId={e.id}
@@ -417,12 +510,15 @@ async function ResearchTab({ data, editable, venueBudgetPp }: { data: PlanningDa
           excluded={known(ctx.excluded)}
           considered={known(ctx.considered)}
           allowRevisits={e.allowRevisits}
+          taxiRule={req.taxiRule ?? "preference"}
+          liked={liked.map((x) => ({ name: x.name, descriptor: x.descriptor }))}
+          disliked={disliked.map((x) => ({ name: x.name, descriptor: x.descriptor }))}
         />
       </Card>
-      <Card title="2. Research with Claude (web research, prices and packages)">
+      <Card title={auto.configured ? "Research with Claude (copy and paste)" : "Research with Claude (web research, prices and packages)"}>
         <ResearchImport eventId={e.id} brief={brief} />
       </Card>
-      <Card title="3. Add a venue you already know">
+      <Card title="Add a venue you already know">
         <LibraryAddForm eventId={e.id} options={ctx.library} />
         <p className="mt-2 text-xs text-muted">Not in the library yet? <Link href="/venues/new" className="text-accent hover:underline">Add it to the venue library</Link> first.</p>
       </Card>

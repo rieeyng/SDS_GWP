@@ -232,6 +232,14 @@ export const events = pgTable(
     activityCategories: jsonb("activity_categories").$type<string[]>().notNull().default([]),
     mandatoryCategories: jsonb("mandatory_categories").$type<string[]>().notNull().default([]),
     transportNotes: text("transport_notes"),
+    // How the taxi limit is used: "strict" (rule out venues over it), "preference" (just scores lower), "ignore"
+    taxiRule: text("taxi_rule").notNull().default("preference"),
+    // How many people claim reimbursed taxis (null = everyone, 0 = nobody)
+    taxiRiders: integer("taxi_riders"),
+    // This event's ranking priorities (null = company defaults from Settings)
+    rankingWeights: jsonb("ranking_weights").$type<RankingWeights>(),
+    // "What we're looking for", in the organizer's own words (guides research)
+    tasteNotes: text("taste_notes"),
     instructions: text("instructions"),
     allowRevisits: boolean("allow_revisits").notNull().default(false),
     finalVenueId: uuid("final_venue_id").references(() => venues.id),
@@ -458,4 +466,25 @@ export const auditLog = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("audit_log_created_idx").on(t.createdAt)]
+);
+
+// ---------- Tailoring: what the organizer liked or didn't like in suggestions ----------
+
+export const researchSignals = pgTable(
+  "research_signals",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    eventId: uuid("event_id")
+      .notNull()
+      .references(() => events.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(), // "like" | "dislike"
+    name: text("name").notNull(), // the suggestion's name
+    descriptor: text("descriptor"), // e.g. "Escape room", "Restaurant (italian)"
+    venueId: uuid("venue_id").references(() => venues.id, { onDelete: "set null" }),
+    externalId: text("external_id"), // e.g. "osm:node/123" for map results
+    reason: text("reason"),
+    createdById: uuid("created_by_id").references(() => users.id),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("research_signals_event_idx").on(t.eventId)]
 );

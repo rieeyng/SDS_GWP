@@ -3,6 +3,8 @@ import { getSettings } from "@/lib/settings";
 import { recentAudit } from "@/lib/queries";
 import { Card, PageHeader } from "@/components/ui";
 import { SettingsForm } from "./settings-form";
+import { autoResearchConfig } from "@/lib/anthropic";
+import { Badge } from "@/components/ui";
 
 export const metadata = { title: "Settings" };
 
@@ -38,10 +40,18 @@ const ACTION_LABEL: Record<string, string> = {
   option_restored: "Restored a rejected option",
   option_removed: "Removed an option",
   event_cancelled: "Cancelled an event",
+  priorities_updated: "Changed an event's priorities",
+  taste_liked: "Marked a suggestion “More like this”",
+  taste_disliked: "Marked a suggestion “Not for us”",
+  taste_removed: "Removed a like/dislike",
+  more_like_requested: "Asked for more like an option",
+  taste_notes_updated: "Updated what we're looking for",
+  auto_research_run: "Ran automatic research",
 };
 
 export default async function SettingsPage() {
   const user = await requireUser();
+  const ai = autoResearchConfig();
   const [s, audit] = await Promise.all([getSettings(), user.role === "admin" ? recentAudit(25) : Promise.resolve([])]);
   return (
     <>
@@ -50,6 +60,26 @@ export default async function SettingsPage() {
         description="Company defaults used for every new event. Each event can still override them."
       />
       <SettingsForm s={s} canEdit={canEdit(user)} />
+      <Card title="Integrations" className="mt-8">
+        <ul className="space-y-3 text-sm">
+          <li className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <span className="font-medium">Automatic research (Claude API with web search)</span>
+              <span className="block text-muted">
+                {ai.configured ? `Model: ${ai.model}. The key is stored only in Netlify's environment variables.` : "Add ANTHROPIC_API_KEY in Netlify → Environment variables, then redeploy."}
+              </span>
+            </span>
+            {ai.configured ? <Badge tone="good">Connected</Badge> : <Badge>Not connected</Badge>}
+          </li>
+          <li className="flex flex-wrap items-center justify-between gap-2">
+            <span>
+              <span className="font-medium">Knox email sending</span>
+              <span className="block text-muted">Planned for later; email drafts are copied into Knox for now.</span>
+            </span>
+            <Badge>Not connected</Badge>
+          </li>
+        </ul>
+      </Card>
       {user.role === "admin" && (
         <Card title="Audit log (latest 25)" className="mt-8">
           {audit.length === 0 ? (

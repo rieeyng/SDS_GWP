@@ -53,7 +53,7 @@ describe("hard requirements", () => {
 
   it("fails on taxi limit, radius, capacity, budget, previous visit and must-haves", () => {
     const opts = rankOptions(
-      { ...req, mandatoryCategories: ["Outdoor"] },
+      { ...req, mandatoryCategories: ["Outdoor"], taxiRule: "strict" },
       [
         base({ id: "far", ...at(10) }),
         base({ id: "small", capacityMax: 20, categories: ["Outdoor"] }),
@@ -98,6 +98,80 @@ describe("hard requirements", () => {
     expect(o.fareAed).toBe(28);
     expect(o.fareIsOverride).toBe(true);
     expect(o.checks.taxi).toBe("pass");
+  });
+});
+
+describe("taxi rules and who claims taxis", () => {
+  const far = base({ id: "far", ...at(10), pricePerPersonAed: 150 });
+
+  it("preference (default): a far venue is NOT ruled out, just noted and scored lower", () => {
+    const [o] = rankOptions(req, [far], DEFAULT_SETTINGS, DEFAULT_WEIGHTS);
+    expect(o.eligible).toBe(true);
+    expect(o.checks.taxi).toBe("unknown");
+    expect(o.cons.join(" ")).toContain("above the AED 30 reimbursement limit");
+    expect(o.scores.location).toBeLessThan(40);
+  });
+
+  it("strict: a far venue is ruled out", () => {
+    const [o] = rankOptions({ ...req, taxiRule: "strict" }, [far], DEFAULT_SETTINGS, DEFAULT_WEIGHTS);
+    expect(o.eligible).toBe(false);
+    expect(o.checks.taxi).toBe("fail");
+  });
+
+  it("ignore: distance plays no part in the score", () => {
+    const near = base({ id: "near", ...at(0.5), pricePerPersonAed: 150 });
+    const [a, b] = ["near", "far"].map((id) =>
+      rankOptions({ ...req, taxiRule: "ignore", taxiRiders: 0 }, [id === "near" ? near : far], DEFAULT_SETTINGS, DEFAULT_WEIGHTS)[0]
+    );
+    expect(a.checks.taxi).toBe("off");
+    expect(a.total).toBe(b.total);
+  });
+
+  it("only counts taxis for the people who claim them", () => {
+    const all = rankOptions(req, [base({})], DEFAULT_SETTINGS, DEFAULT_WEIGHTS)[0];
+    const eight = rankOptions({ ...req, taxiRiders: 8 }, [base({})], DEFAULT_SETTINGS, DEFAULT_WEIGHTS)[0];
+    const none = rankOptions({ ...req, taxiRiders: 0 }, [base({})], DEFAULT_SETTINGS, DEFAULT_WEIGHTS)[0];
+    // 2 taxis × 2 trips × 13.54 / 28 people = 1.93 per person
+    expect(eight.transportPerPersonAed).toBeCloseTo(1.93, 1);
+    expect(none.transportPerPersonAed).toBe(0);
+    expect(all.transportPerPersonAed!).toBeGreaterThan(eight.transportPerPersonAed!);
+  });
+
+  it("budget-first priorities put the cheaper option ahead of the nearer one", () => {
+    const cheapFar = base({ id: "cheapFar", ...at(9), pricePerPersonAed: 90 });
+    const nearPricey = base({ id: "nearPricey", ...at(0.5), pricePerPersonAed: 200 });
+    const budgetFirst = { budget: 50, location: 5, preferences: 20, suitability: 10, ratings: 10, history: 5 };
+    expect(rankOptions(req, [cheapFar, nearPricey], DEFAULT_SETTINGS, budgetFirst)[0].id).toBe("cheapFar");
+  });
+});
+
+describe("more like this / not for us", () => {
+  it("lifts similar options and lowers disliked kinds, with an explanation", () => {
+    const r = { ...req, liked: [{ name: "Clueless Escape Rooms", descriptor: "Escape room" }], disliked: [{ name: "Vapiano", descriptor: "Restaurant (italian)" }] };
+    const escape = base({ id: "escape", descriptor: "Escape room" });
+    const italian = base({ id: "italian", descriptor: "Restaurant (italian)" });
+    const plain = base({ id: "plain", descriptor: "Bowling" });
+    const by = Object.fromEntries(rankOptions(r, [escape, italian, plain], DEFAULT_SETTINGS, DEFAULT_WEIGHTS).map((o) => [o.id, o]));
+    expect(by.escape.total).toBeGreaterThan(by.plain.total);
+    expect(by.italian.total).toBeLessThan(by.plain.total);
+    expect(by.escape.pros.join(" ")).toContain("Similar to Clueless Escape Rooms");
+    expect(by.italian.cons.join(" ")).toContain("Not for us");
+  });
+
+  it("only matches the same kind and the same cuisine", async () => {
+    const { similarKind } = await import("./ranking");
+    expect(similarKind("Restaurant (italian)", "restaurant (Italian)")).toBe(true);
+    expect(similarKind("Escape room", "Escape room")).toBe(true);
+    expect(similarKind("Restaurant", "Restaurant (arab)")).toBe(false);
+    expect(similarKind("Restaurant (arab)", "Restaurant (italian)")).toBe(false);
+    expect(similarKind("Escape room", "Bowling")).toBe(false);
+    expect(similarKind(null, "Bowling")).toBe(false);
+  });
+
+  it("doesn't call a liked venue similar to itself", () => {
+    const r = { ...req, liked: [{ name: "Clueless Escape Rooms", descriptor: "Escape room" }] };
+    const [o] = rankOptions(r, [base({ name: "Clueless Escape Rooms", descriptor: "Escape room" })], DEFAULT_SETTINGS, DEFAULT_WEIGHTS);
+    expect(o.pros.join(" ")).not.toContain("Similar to");
   });
 });
 

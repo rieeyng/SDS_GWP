@@ -18,6 +18,14 @@ export const DEFAULT_WEIGHTS: RankingWeights = {
   history: 5,
 };
 
+/** Quick priority presets for an event (each adds up to 100). */
+export const PRIORITY_PRESETS: Record<string, { label: string; hint: string; weights: RankingWeights | null }> = {
+  company: { label: "Company default", hint: "The weights in Settings", weights: null },
+  budget: { label: "Budget first", hint: "Best value for money; distance hardly matters", weights: { budget: 50, location: 5, preferences: 20, suitability: 10, ratings: 10, history: 5 } },
+  experience: { label: "Experience first", hint: "What the team will enjoy most", weights: { budget: 25, location: 5, preferences: 30, suitability: 10, ratings: 20, history: 10 } },
+  nearby: { label: "Close to the office", hint: "Short trips, low taxi costs", weights: { budget: 25, location: 40, preferences: 15, suitability: 10, ratings: 5, history: 5 } },
+};
+
 export const WEIGHT_LABELS: Record<keyof RankingWeights, string> = {
   budget: "Budget compatibility",
   location: "Location & taxi cost",

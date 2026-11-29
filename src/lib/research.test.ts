@@ -9,6 +9,7 @@ describe("OpenStreetMap search", () => {
     expect(f.find((x) => x.filter.value === "escape_game")?.categories).toEqual(["Team building", "Indoor"]);
     const q = buildQuery(f[0].filter, 25.0935, 55.1516, 8);
     expect(q).toContain('nwr["leisure"="escape_game"]["name"](around:8000,25.093500,55.151600)');
+    expect(buildQuery(f[0].filter, 25, 55, 3, 80, "Italian, pizza")).toContain('["cuisine"~"(^|;)italian($|;)"]');
   });
 
   it("turns map results into places with contacts and a source link", () => {

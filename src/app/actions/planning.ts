@@ -5,12 +5,13 @@ import { redirect } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/lib/db/client";
-import { decisions, eventCandidates, events, venueFacts, venues } from "@/lib/db/schema";
+import { decisions, eventCandidates, events, researchSignals, venueFacts, venues } from "@/lib/db/schema";
 import { requireUser } from "@/lib/auth";
 import { audit } from "@/lib/audit";
 import { venueDedupeKey } from "@/lib/venues";
-import { ACTIVITY_CATEGORIES } from "@/lib/defaults";
+import { ACTIVITY_CATEGORIES, PRIORITY_PRESETS } from "@/lib/defaults";
 import { validateResearch, type ResearchVenue } from "@/lib/research";
+import { descriptorOf } from "@/lib/osm";
 import { QUARTERS, firstError, isUuid, optDate, optInt, optNum, optText, reqText } from "@/lib/validation";
 import type { FormState } from "./types";
 
@@ -40,9 +41,13 @@ const reqSchema = z
     minBudgetPerPersonUsd: optNum("Minimum budget", 0, 100000),
     totalBudgetUsd: optNum("Total budget", 1, 10_000_000),
     instructions: optText(2000),
+    tasteNotes: optText(2000),
+    taxiRule: z.enum(["strict", "preference", "ignore"]).default("preference"),
+    taxiRiders: optInt("People claiming taxis", 0, 5000),
   })
   .refine((v) => v.minBudgetPerPersonUsd == null || v.minBudgetPerPersonUsd <= v.budgetPerPersonUsd, { message: "Minimum budget can't be above the maximum." })
-  .refine((v) => (v.startLat == null) === (v.startLng == null), { message: "Starting point needs both latitude and longitude." });
+  .refine((v) => (v.startLat == null) === (v.startLng == null), { message: "Starting point needs both latitude and longitude." })
+  .refine((v) => v.taxiRiders == null || v.taxiRiders <= v.headcount, { message: "People claiming taxis can't be more than the participants." });
 
 function readRequirements(formData: FormData) {
   const parsed = reqSchema.safeParse(Object.fromEntries(formData));
@@ -74,6 +79,9 @@ function readRequirements(formData: FormData) {
       activityCategories: categories,
       mandatoryCategories: mandatory,
       instructions: d.instructions,
+      tasteNotes: d.tasteNotes,
+      taxiRule: d.taxiRule,
+      taxiRiders: d.taxiRiders,
       allowRevisits: formData.get("allowRevisits") === "on",
     },
   } as const;
@@ -203,7 +211,7 @@ export async function addMapPlaces(eventId: string, places: unknown): Promise<{ 
         address: p.address,
         lat: p.lat,
         lng: p.lng,
-        type: p.cuisine ? `${p.kind} (${p.cuisine})` : p.kind,
+        type: descriptorOf(p),
         categories: p.categories.filter((c) => CATS.includes(c)),
         website: p.website,
         phone: p.phone,
@@ -419,6 +427,10 @@ export async function rejectOption(_prev: FormState, formData: FormData): Promis
   const db = await getDb();
   await db.update(eventCandidates).set({ supplierStatus: "rejected", shortlisted: false, excludedReason: reason, updatedAt: new Date() }).where(eq(eventCandidates.id, c.id));
   await db.insert(decisions).values({ eventId: c.eventId, venueId: c.venueId, decision: "rejected", reason, decidedById: me.id });
+  const [v] = await db.select({ name: venues.name, type: venues.type }).from(venues).where(eq(venues.id, c.venueId));
+  if (v && formData.get("similarToo") === "on") {
+    await db.insert(researchSignals).values({ eventId: c.eventId, kind: "dislike", name: v.name, descriptor: v.type, venueId: c.venueId, reason, createdById: me.id });
+  }
   await audit(me.id, "option_rejected", { type: "event", id: c.eventId }, { optionId: c.id, reason });
   await syncEventStage(c.eventId);
   revalidatePath(`/events/${c.eventId}`);
@@ -454,4 +466,104 @@ export async function cancelPlannedEvent(formData: FormData) {
   await db.update(events).set({ status: "cancelled", updatedAt: new Date() }).where(eq(events.id, id));
   await audit(me.id, "event_cancelled", { type: "event", id });
   revalidatePath("/", "layout");
+}
+
+// ---------- Priorities (per event) ----------
+
+const prioritySchema = z.object({
+  eventId: z.string().refine(isUuid),
+  preset: z.enum(["company", "budget", "experience", "nearby", "custom"]),
+  taxiRule: z.enum(["strict", "preference", "ignore"]),
+  taxiRiders: optInt("People claiming taxis", 0, 5000),
+  w_budget: optInt("Budget weight", 0, 100),
+  w_location: optInt("Distance weight", 0, 100),
+  w_preferences: optInt("Preferences weight", 0, 100),
+  w_suitability: optInt("Suitability weight", 0, 100),
+  w_ratings: optInt("Ratings weight", 0, 100),
+  w_history: optInt("History weight", 0, 100),
+});
+
+export async function setPriorities(_prev: FormState, formData: FormData): Promise<FormState> {
+  const me = await requireUser([...EDITORS]);
+  const parsed = prioritySchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: firstError(parsed.error) };
+  const d = parsed.data;
+  let weights = d.preset === "custom" ? null : PRIORITY_PRESETS[d.preset].weights;
+  if (d.preset === "custom") {
+    const w = { budget: d.w_budget ?? 0, location: d.w_location ?? 0, preferences: d.w_preferences ?? 0, suitability: d.w_suitability ?? 0, ratings: d.w_ratings ?? 0, history: d.w_history ?? 0 };
+    const total = Object.values(w).reduce((a, b) => a + b, 0);
+    if (total !== 100) return { error: `Priorities must add up to 100% (currently ${total}%).` };
+    weights = w;
+  }
+  const db = await getDb();
+  const [e] = await db.select({ headcount: events.headcount }).from(events).where(eq(events.id, d.eventId));
+  if (!e) return { error: "Event not found." };
+  if (d.taxiRiders != null && e.headcount != null && d.taxiRiders > e.headcount) return { error: "People claiming taxis can't be more than the participants." };
+  await db.update(events).set({ rankingWeights: weights, taxiRule: d.taxiRule, taxiRiders: d.taxiRiders, updatedAt: new Date() }).where(eq(events.id, d.eventId));
+  await audit(me.id, "priorities_updated", { type: "event", id: d.eventId }, { preset: d.preset, taxiRule: d.taxiRule, taxiRiders: d.taxiRiders });
+  revalidatePath(`/events/${d.eventId}`);
+  return { ok: true, message: "Priorities saved. Ranking updated." };
+}
+
+// ---------- "More like this" / "Not for us" ----------
+
+const signalSchema = z.object({
+  eventId: z.string().refine(isUuid),
+  kind: z.enum(["like", "dislike"]),
+  name: z.string().trim().min(1).max(200),
+  descriptor: z.string().trim().max(200).nullable().optional(),
+  venueId: z.string().refine(isUuid).nullable().optional(),
+  externalId: z.string().max(100).nullable().optional(),
+  reason: z.string().trim().max(500).nullable().optional(),
+});
+
+export async function addSignal(input: unknown): Promise<{ error?: string; id?: string }> {
+  const me = await requireUser([...EDITORS]);
+  const parsed = signalSchema.safeParse(input);
+  if (!parsed.success) return { error: "Couldn't save that." };
+  const s = parsed.data;
+  const db = await getDb();
+  // One signal per suggestion: a new tap replaces the old one.
+  const existing = await db.select().from(researchSignals).where(eq(researchSignals.eventId, s.eventId));
+  const same = existing.find((x) => (s.externalId && x.externalId === s.externalId) || (s.venueId && x.venueId === s.venueId) || x.name === s.name);
+  if (same) await db.delete(researchSignals).where(eq(researchSignals.id, same.id));
+  const [row] = await db
+    .insert(researchSignals)
+    .values({ eventId: s.eventId, kind: s.kind, name: s.name, descriptor: s.descriptor ?? null, venueId: s.venueId ?? null, externalId: s.externalId ?? null, reason: s.reason ?? null, createdById: me.id })
+    .returning({ id: researchSignals.id });
+  await audit(me.id, s.kind === "like" ? "taste_liked" : "taste_disliked", { type: "event", id: s.eventId }, { name: s.name, descriptor: s.descriptor });
+  revalidatePath(`/events/${s.eventId}`);
+  return { id: row.id };
+}
+
+export async function removeSignal(formData: FormData) {
+  const me = await requireUser([...EDITORS]);
+  const id = formData.get("id");
+  const eventId = formData.get("eventId");
+  if (!isUuid(id) || !isUuid(eventId)) return;
+  const db = await getDb();
+  await db.delete(researchSignals).where(and(eq(researchSignals.id, id), eq(researchSignals.eventId, eventId)));
+  await audit(me.id, "taste_removed", { type: "event", id: eventId });
+  revalidatePath(`/events/${eventId}`);
+}
+
+/** "More like this" on an option in the comparison: remember it and open research. */
+export async function moreLikeOption(formData: FormData) {
+  const me = await requireUser([...EDITORS]);
+  const c = await loadOption(formData);
+  if (!c) return;
+  const db = await getDb();
+  const [v] = await db.select({ name: venues.name, type: venues.type }).from(venues).where(eq(venues.id, c.venueId));
+  if (!v) return;
+  await addSignal({ eventId: c.eventId, kind: "like", name: v.name, descriptor: v.type, venueId: c.venueId });
+  await audit(me.id, "more_like_requested", { type: "event", id: c.eventId }, { name: v.name });
+  redirect(`/events/${c.eventId}?tab=research&more=1`);
+}
+
+export async function saveTasteNotes(eventId: string, notes: string) {
+  const me = await requireUser([...EDITORS]);
+  if (!isUuid(eventId)) return;
+  const db = await getDb();
+  await db.update(events).set({ tasteNotes: notes.trim().slice(0, 2000) || null, updatedAt: new Date() }).where(eq(events.id, eventId));
+  await audit(me.id, "taste_notes_updated", { type: "event", id: eventId });
 }

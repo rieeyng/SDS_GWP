@@ -13,7 +13,13 @@ import type { RankingWeights } from "./db/schema";
 import { estimateTaxiFare, straightLineKm, type FareSettings } from "./calc/fare";
 import { payablePrice, round2, taxisNeeded } from "./calc/budget";
 
-export type Check = "pass" | "fail" | "unknown";
+export type Check = "pass" | "fail" | "unknown" | "off";
+
+/** How the taxi fare limit is used for an event. */
+export type TaxiRule = "strict" | "preference" | "ignore";
+
+/** Something the organizer liked or didn't like ("More like this" / "Not for us"). */
+export type Taste = { name: string; descriptor: string | null };
 
 export type RankingRequirements = {
   headcount: number;
@@ -29,6 +35,10 @@ export type RankingRequirements = {
   defaultWaitMinutes: number;
   defaultSalikGates: number;
   defaultUpliftPercent: number; // used when a "++" price has no uplift entered
+  taxiRule?: TaxiRule; // default "preference"
+  taxiRiders?: number; // people claiming taxis (default: everyone)
+  liked?: Taste[];
+  disliked?: Taste[];
 };
 
 export type RankingCandidate = {
@@ -49,7 +59,24 @@ export type RankingCandidate = {
   fareOverrideAed: number | null;
   teamRating: number | null; // past team feedback for this venue
   categoryHistoryRating: number | null; // past team feedback for its activity types
+  descriptor?: string | null; // e.g. "Escape room", "Restaurant (italian)"
 };
+
+const norm = (s: string | null | undefined) => (s ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+const parts = (s: string | null | undefined) => {
+  const m = norm(s).match(/^(.*?)\s*(?:\((.*)\))?$/);
+  return { base: (m?.[1] ?? "").trim(), detail: (m?.[2] ?? "").trim() };
+};
+/**
+ * Same kind of place? Kind must match, and so must the detail (e.g. cuisine):
+ *   "Restaurant (italian)" ~ "Restaurant (italian)", "Escape room" ~ "Escape room",
+ *   but "Restaurant (arab)" is NOT like "Restaurant (italian)" or a plain "Restaurant".
+ */
+export function similarKind(a: string | null | undefined, b: string | null | undefined) {
+  const x = parts(a);
+  const y = parts(b);
+  return !!x.base && x.base === y.base && x.detail === y.detail;
+}
 
 export type ScoreKey = keyof RankingWeights;
 
@@ -88,9 +115,13 @@ export function rankOptions(
   fare: FareSettings,
   weights: RankingWeights
 ): RankedOption[] {
-  const taxis = taxisNeeded(req.headcount, req.peoplePerTaxi);
+  const taxiRule: TaxiRule = req.taxiRule ?? "preference";
+  const riders = Math.max(0, Math.min(req.taxiRiders ?? req.headcount, req.headcount));
+  const taxis = taxisNeeded(riders, req.peoplePerTaxi);
   const trips = req.returnTripReimbursed ? 2 : 1;
-  const wSum = Object.values(weights).reduce((a, b) => a + b, 0) || 1;
+  // When distance is ignored, its weight is shared out over the other criteria.
+  const effective = { ...weights, location: taxiRule === "ignore" ? 0 : weights.location };
+  const wSum = Object.values(effective).reduce((a, b) => a + b, 0) || 1;
 
   const ranked = cands.map((c): RankedOption => {
     const pros: string[] = [];
@@ -136,6 +167,10 @@ export function rankOptions(
       notVisited: c.excluded && !req.allowRevisits ? "fail" : "pass",
       mandatory: "pass",
     };
+    if (taxiRule === "ignore") {
+      checks.taxi = "off";
+      checks.radius = "off";
+    }
     if (c.capacityMax != null || c.capacityMin != null) {
       const tooSmall = c.capacityMax != null && c.capacityMax < req.headcount;
       const tooBig = c.capacityMin != null && c.capacityMin > req.headcount;
@@ -144,14 +179,28 @@ export function rankOptions(
       if (tooBig) failures.push(`Needs at least ${c.capacityMin} people; the group is ${req.headcount}.`);
     } else concerns.push("Group size not confirmed — ask the supplier.");
 
-    if (fareAed != null) {
-      checks.taxi = fareAed > fare.taxiLimitOneWayAed ? "fail" : "pass";
-      if (checks.taxi === "fail") failures.push(`Taxi about ${aed(fareAed)} each way, over the ${aed(fare.taxiLimitOneWayAed)} limit.`);
-    } else concerns.push("Location unknown, so the taxi fare can't be estimated.");
+    if (taxiRule !== "ignore") {
+      if (fareAed != null) {
+        const over = fareAed > fare.taxiLimitOneWayAed;
+        if (taxiRule === "strict") {
+          checks.taxi = over ? "fail" : "pass";
+          if (over) failures.push(`Taxi about ${aed(fareAed)} each way, over the ${aed(fare.taxiLimitOneWayAed)} limit.`);
+        } else {
+          checks.taxi = over ? "unknown" : "pass";
+          if (over) cons.push(`Taxi about ${aed(fareAed)} each way — above the ${aed(fare.taxiLimitOneWayAed)} reimbursement limit.`);
+        }
+      } else if (riders > 0) concerns.push("Location unknown, so the taxi fare can't be estimated.");
 
-    if (distanceKm != null && req.radiusKm != null) {
-      checks.radius = distanceKm > req.radiusKm ? "fail" : "pass";
-      if (checks.radius === "fail") failures.push(`${distanceKm} km away, outside the ${req.radiusKm} km search radius.`);
+      if (distanceKm != null && req.radiusKm != null) {
+        const outside = distanceKm > req.radiusKm;
+        if (taxiRule === "strict") {
+          checks.radius = outside ? "fail" : "pass";
+          if (outside) failures.push(`${distanceKm} km away, outside the ${req.radiusKm} km search radius.`);
+        } else {
+          checks.radius = outside ? "unknown" : "pass";
+          if (outside) cons.push(`${distanceKm} km away — outside the ${req.radiusKm} km search radius.`);
+        }
+      }
     }
 
     if (costPerPersonAed != null) {
@@ -188,8 +237,9 @@ export function rankOptions(
       if (c.priceIsEstimate) concerns.push("Price is an estimate — needs supplier confirmation.");
     } else scores.budget = 50;
 
-    // Location: cheaper taxi = better.
-    if (fareAed != null) {
+    // Location: cheaper taxi = better (not used when distance is ignored).
+    if (taxiRule === "ignore") scores.location = 50;
+    else if (fareAed != null) {
       known++;
       const span = Math.max(fare.taxiLimitOneWayAed - fare.taxiMinFareAed, 1);
       scores.location =
@@ -200,7 +250,8 @@ export function rankOptions(
       else if (fareAed <= fare.taxiLimitOneWayAed) cons.push(`Taxi about ${aed(fareAed)} each way — near the ${aed(fare.taxiLimitOneWayAed)} limit.`);
     } else scores.location = 50;
 
-    // Team preferences: share of the requested activity types it covers.
+    // Team preferences: share of the requested activity types it covers,
+    // nudged by what the organizer liked / didn't like in earlier suggestions.
     if (req.categories.length && c.categories.length) {
       known++;
       const matched = req.categories.filter((x) => c.categories.includes(x));
@@ -208,6 +259,16 @@ export function rankOptions(
       if (matched.length) pros.push(`Matches: ${matched.join(", ")}.`);
       else cons.push("Doesn't match the requested activity types.");
     } else scores.preferences = req.categories.length ? 50 : 70;
+    const likedMatch = (req.liked ?? []).find((t) => norm(t.name) !== norm(c.name) && similarKind(t.descriptor, c.descriptor));
+    const dislikedMatch = (req.disliked ?? []).find((t) => similarKind(t.descriptor, c.descriptor));
+    if (likedMatch) {
+      scores.preferences = clamp(scores.preferences + 25);
+      pros.push(`Similar to ${likedMatch.name}, which you liked.`);
+    }
+    if (dislikedMatch) {
+      scores.preferences = clamp(scores.preferences - 40);
+      cons.push(`Similar to ${dislikedMatch.name}, which you marked “Not for us”.`);
+    }
 
     // Suitability: fits the group size.
     if (checks.capacity !== "unknown") {
@@ -237,7 +298,7 @@ export function rankOptions(
     } else scores.history = 50;
 
     const total = round2(
-      (Object.keys(weights) as ScoreKey[]).reduce((a, k) => a + weights[k] * scores[k], 0) / wSum
+      (Object.keys(effective) as ScoreKey[]).reduce((a, k) => a + effective[k] * scores[k], 0) / wSum
     );
     const eligible = !Object.values(checks).includes("fail");
     return {

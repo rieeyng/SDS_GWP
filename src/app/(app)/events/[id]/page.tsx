@@ -40,7 +40,7 @@ export default async function EventWorkspace({ params, searchParams }: PageProps
   if (!RECORD_STATUSES.includes(planning.event.status)) {
     const t = sp.tab;
     const tab = t === "research" || t === "requirements" || t === "compare" ? t : planning.options.length ? "compare" : "research";
-    return <PlanningWorkspace data={planning} tab={tab} editable={canEdit(user)} created={!!sp.created} />;
+    return <PlanningWorkspace data={planning} tab={tab} editable={canEdit(user)} created={!!sp.created} more={!!sp.more} />;
   }
 
   const [data, opts, settings] = await Promise.all([getEvent(id), venueOptions(), getSettings()]);

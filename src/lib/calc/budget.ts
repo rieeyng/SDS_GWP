@@ -15,6 +15,8 @@ export type BudgetInput = {
   taxiFareOneWayAed: number;
   peoplePerTaxi: number;
   returnTripReimbursed: boolean;
+  /** How many people claim reimbursed taxis (default: everyone). */
+  taxiRiders?: number | null;
 };
 
 export type BudgetSummary = {
@@ -40,7 +42,8 @@ export function taxisNeeded(headcount: number, peoplePerTaxi: number) {
 export function summarizeBudget(i: BudgetInput): BudgetSummary {
   const totalBudgetUsd = i.totalBudgetUsd ?? i.budgetPerPersonUsd * i.headcount;
   const totalBudgetAed = round2(totalBudgetUsd * i.usdToAed);
-  const taxis = taxisNeeded(i.headcount, i.peoplePerTaxi);
+  const riders = Math.max(0, Math.min(i.taxiRiders ?? i.headcount, i.headcount));
+  const taxis = taxisNeeded(riders, i.peoplePerTaxi);
   const tripsPerTaxi = i.returnTripReimbursed ? 2 : 1;
   const transportAed = round2(taxis * tripsPerTaxi * i.taxiFareOneWayAed);
   const remainingForVenueAed = round2(totalBudgetAed - transportAed);

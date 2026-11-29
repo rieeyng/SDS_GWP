@@ -69,10 +69,25 @@ export function filtersFor(categories: string[]) {
   return [...seen.values()];
 }
 
-export function buildQuery(f: OsmFilter, lat: number, lng: number, radiusKm: number, limit = 120) {
+/** Safe for use inside an Overpass regex: letters, digits, spaces, dashes only. */
+const cleanTag = (s: string) => s.toLowerCase().replace(/[^a-z0-9 _-]/g, "").trim().replace(/\s+/g, "_");
+
+export function buildQuery(f: OsmFilter, lat: number, lng: number, radiusKm: number, limit = 120, cuisine?: string | null) {
   const r = Math.round(Math.min(Math.max(radiusKm, 0.5), 25) * 1000);
-  return `[out:json][timeout:25];nwr["${f.key}"="${f.value}"]["name"](around:${r},${lat.toFixed(6)},${lng.toFixed(6)});out center tags ${limit};`;
+  const c = cuisine ? cleanTag(cuisine.split(",")[0]) : "";
+  // Cuisine values are lower-case and may be lists ("arab;lebanese"); an anchored match keeps the query fast.
+  const extra = c ? `["cuisine"~"(^|;)${c}($|;)"]` : "";
+  return `[out:json][timeout:25];nwr["${f.key}"="${f.value}"]["name"]${extra}(around:${r},${lat.toFixed(6)},${lng.toFixed(6)});out center tags ${limit};`;
 }
+
+/** The map filter a place was found with (from its kind label). */
+export function filterForKind(kind: string): OsmFilter | null {
+  for (const list of Object.values(CATEGORY_FILTERS)) for (const f of list) if (f.label === kind) return f;
+  return null;
+}
+
+/** How a place is described for "More like this" (matches the venue "type" saved in the library). */
+export const descriptorOf = (p: Pick<Place, "kind" | "cuisine">) => (p.cuisine ? `${p.kind} (${p.cuisine})` : p.kind);
 
 export type OsmElement = {
   type: "node" | "way" | "relation";

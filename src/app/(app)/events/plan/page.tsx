@@ -53,6 +53,9 @@ export default async function PlanPage() {
           mandatoryCategories: [],
           instructions: "",
           allowRevisits: !s.excludeVisitedByDefault,
+          taxiRule: "preference",
+          taxiRiders: null,
+          tasteNotes: "",
         }}
         fare={s}
       />

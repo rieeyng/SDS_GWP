@@ -1,9 +1,9 @@
 import "server-only";
 import { and, asc, eq, inArray, isNotNull, ne } from "drizzle-orm";
 import { getDb } from "./db/client";
-import { eventCandidates, events, feedback, venueFacts, venues } from "./db/schema";
+import { eventCandidates, events, feedback, researchSignals, venueFacts, venues } from "./db/schema";
 import { getSettings, type Settings } from "./settings";
-import { rankOptions, type RankingRequirements } from "./ranking";
+import { rankOptions, type RankingRequirements, type TaxiRule, type Taste } from "./ranking";
 import { summarizeBudget, round2 } from "./calc/budget";
 import { isUuid } from "./validation";
 
@@ -12,7 +12,9 @@ export const DEFAULT_PLUS_PLUS_UPLIFT = 22;
 
 export type PlanningEvent = typeof events.$inferSelect;
 
-export function requirementsFor(e: PlanningEvent, s: Settings): RankingRequirements & { budgetTotalAed: number; venueBudgetPerPersonAed: number } {
+export const taxiRuleOf = (e: PlanningEvent): TaxiRule => (e.taxiRule === "strict" || e.taxiRule === "ignore" ? e.taxiRule : "preference");
+
+export function requirementsFor(e: PlanningEvent, s: Settings): RankingRequirements & { budgetTotalAed: number; venueBudgetPerPersonAed: number; transportAed: number; taxis: number } {
   const headcount = e.headcount ?? s.defaultHeadcount;
   const perPersonUsd = e.totalBudgetUsd != null ? e.totalBudgetUsd / headcount : e.budgetPerPersonUsd ?? s.budgetPerPersonUsd;
   const budget = summarizeBudget({
@@ -22,8 +24,13 @@ export function requirementsFor(e: PlanningEvent, s: Settings): RankingRequireme
     taxiFareOneWayAed: e.maxTaxiFareAed ?? s.taxiLimitOneWayAed,
     peoplePerTaxi: s.peoplePerTaxi,
     returnTripReimbursed: s.returnTripReimbursed,
+    taxiRiders: e.taxiRiders,
   });
   return {
+    transportAed: budget.transportAed,
+    taxis: budget.taxis,
+    taxiRule: taxiRuleOf(e),
+    taxiRiders: e.taxiRiders ?? headcount,
     headcount,
     budgetPerPersonAed: budget.perPersonAed,
     budgetTotalAed: budget.totalBudgetAed,
@@ -86,7 +93,10 @@ export async function loadPlanning(eventId: string) {
     ? await db.select().from(venueFacts).where(inArray(venueFacts.venueId, rows.map((r) => r.v.id)))
     : [];
   const hist = await teamHistory();
-  const req = requirementsFor(event, s);
+  const signals = await db.select().from(researchSignals).where(eq(researchSignals.eventId, eventId)).orderBy(asc(researchSignals.createdAt));
+  const taste = (kind: string): Taste[] => signals.filter((x) => x.kind === kind).map((x) => ({ name: x.name, descriptor: x.descriptor }));
+  const req = { ...requirementsFor(event, s), liked: taste("like"), disliked: taste("dislike") };
+  const weights = event.rankingWeights ?? s.rankingWeights;
 
   const active = rows.filter((r) => r.c.supplierStatus !== "rejected");
   const ranked = rankOptions(
@@ -109,14 +119,15 @@ export async function loadPlanning(eventId: string) {
       fareOverrideAed: c.fareOverrideAed,
       teamRating: hist.venue(v.id),
       categoryHistoryRating: hist.categories(v.categories),
+      descriptor: v.type,
     })),
     fareSettingsFor(event, s),
-    s.rankingWeights
+    weights
   );
   const byId = new Map(rows.map((r) => [r.c.id, r]));
   const options = ranked.map((o) => ({ ...o, ...byId.get(o.id)!, facts: facts.filter((f) => f.venueId === byId.get(o.id)!.v.id) }));
   const rejected = rows.filter((r) => r.c.supplierStatus === "rejected");
-  return { event, settings: s, req, options, rejected };
+  return { event, settings: s, req, options, rejected, weights, signals };
 }
 
 export type PlanningData = NonNullable<Awaited<ReturnType<typeof loadPlanning>>>;

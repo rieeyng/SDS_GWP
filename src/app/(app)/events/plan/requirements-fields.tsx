@@ -31,6 +31,9 @@ export type RequirementDefaults = {
   mandatoryCategories: string[];
   instructions: string;
   allowRevisits: boolean;
+  taxiRule: string;
+  taxiRiders: number | null;
+  tasteNotes: string;
 };
 
 export type FareModel = {
@@ -64,6 +67,7 @@ export function RequirementsFields({ d, fare, step }: { d: RequirementDefaults; 
   const [budgetPp, setBudgetPp] = useState(d.budgetPerPersonUsd);
   const [total, setTotal] = useState<number | null>(d.totalBudgetUsd);
   const [taxi, setTaxi] = useState(d.maxTaxiFareAed);
+  const [riders, setRiders] = useState<number | null>(d.taxiRiders);
   const [cats, setCats] = useState<string[]>(d.activityCategories);
   const [must, setMust] = useState<string[]>(d.mandatoryCategories);
 
@@ -80,8 +84,9 @@ export function RequirementsFields({ d, fare, step }: { d: RequirementDefaults; 
       taxiFareOneWayAed: taxi,
       peoplePerTaxi: fare.peoplePerTaxi,
       returnTripReimbursed: fare.returnTripReimbursed,
+      taxiRiders: riders,
     });
-  }, [headcount, budgetPp, total, taxi, fare]);
+  }, [headcount, budgetPp, total, taxi, fare, riders]);
   const reach = taxi > 0 ? maxRoadKmForFare(taxi, { ...fare, taxiLimitOneWayAed: taxi }) : 0;
 
   return (
@@ -155,6 +160,20 @@ export function RequirementsFields({ d, fare, step }: { d: RequirementDefaults; 
           <div>
             <label htmlFor="r-area" className="label">Preferred area</label>
             <input id="r-area" name="preferredArea" defaultValue={d.preferredArea} placeholder="e.g. Dubai Marina" className="input" />
+          </div>
+        </div>
+        <div className="grid gap-4 sm:grid-cols-[2fr_1fr]">
+          <div>
+            <label htmlFor="r-taxirule" className="label">The taxi limit is…</label>
+            <select id="r-taxirule" name="taxiRule" defaultValue={d.taxiRule} className="input">
+              <option value="preference">A preference: far venues stay in but score lower</option>
+              <option value="strict">A strict rule: venues over the limit are ruled out</option>
+              <option value="ignore">Not important: ignore distance and taxi fares</option>
+            </select>
+          </div>
+          <div>
+            <label htmlFor="r-riders" className="label">People claiming taxis</label>
+            <input id="r-riders" name="taxiRiders" type="number" min={0} value={riders ?? ""} onChange={(e) => setRiders(e.target.value === "" ? null : Number(e.target.value))} placeholder={`All ${headcount}`} className="input" />
           </div>
         </div>
         <div>
@@ -235,6 +254,11 @@ export function RequirementsFields({ d, fare, step }: { d: RequirementDefaults; 
             })}
           </div>
         </fieldset>
+        <div>
+          <label htmlFor="r-taste" className="label">What are you looking for? (in your own words)</label>
+          <textarea id="r-taste" name="tasteNotes" rows={2} defaultValue={d.tasteNotes} placeholder="e.g. Something active and hands-on, good value for money — not just a restaurant" className="input" />
+          <p className="hint">Used to guide research, together with what you mark “More like this” or “Not for us”.</p>
+        </div>
         <div>
           <label htmlFor="r-instr" className="label">Other wishes</label>
           <textarea id="r-instr" name="instructions" rows={3} defaultValue={d.instructions} placeholder="e.g. Halal food, vegetarian options, private area, not on a Thursday evening" className="input" />
