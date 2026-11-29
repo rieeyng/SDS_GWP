@@ -91,3 +91,21 @@ export function applyEvent(state: StreamState, ev: { event: string; data: string
 export function isLocationRejection(status: number, body: string) {
   return status === 400 && /user_location|country|city|region|timezone/i.test(body);
 }
+
+/**
+ * Cleans common paste mistakes from an API key: surrounding quotes, a leading
+ * "ANTHROPIC_API_KEY=" or "Bearer ", spaces and line breaks.
+ */
+export function cleanApiKey(raw: string | undefined | null) {
+  if (!raw) return "";
+  let k = raw.trim();
+  k = k.replace(/^export\s+/i, "").replace(/^ANTHROPIC_API_KEY\s*=\s*/i, "").replace(/^Bearer\s+/i, "");
+  k = k.replace(/^["'`]+|["'`]+$/g, "");
+  return k.replace(/\s+/g, "");
+}
+
+/** A safe way to show which key is in use: first characters + last 4, never the whole key. */
+export function keyFingerprint(key: string) {
+  if (!key) return "";
+  return key.length <= 16 ? "(too short to be a valid key)" : `${key.slice(0, 10)}…${key.slice(-4)} (${key.length} characters)`;
+}

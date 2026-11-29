@@ -4,6 +4,7 @@ import { recentAudit } from "@/lib/queries";
 import { Card, PageHeader } from "@/components/ui";
 import { SettingsForm } from "./settings-form";
 import { autoResearchConfig } from "@/lib/anthropic";
+import { TestConnectionButton } from "./test-connection";
 import { Badge } from "@/components/ui";
 
 export const metadata = { title: "Settings" };
@@ -47,6 +48,7 @@ const ACTION_LABEL: Record<string, string> = {
   more_like_requested: "Asked for more like an option",
   taste_notes_updated: "Updated what we're looking for",
   auto_research_run: "Ran automatic research",
+  integration_tested: "Tested the Claude API connection",
 };
 
 export default async function SettingsPage() {
@@ -68,8 +70,15 @@ export default async function SettingsPage() {
               <span className="block text-muted">
                 {ai.configured ? `Model: ${ai.model}. The key is stored only in Netlify's environment variables.` : "Add ANTHROPIC_API_KEY in Netlify → Environment variables, then redeploy."}
               </span>
+              {ai.configured && (
+                <span className="mt-1 block text-xs text-muted">
+                  Key in use: <code>{ai.fingerprint}</code>
+                  {!ai.looksValid && <span className="text-bad"> — Claude API keys start with “sk-ant-”. Check the value in Netlify.</span>}
+                </span>
+              )}
+              {ai.configured && user.role === "admin" && <span className="mt-2 block"><TestConnectionButton /></span>}
             </span>
-            {ai.configured ? <Badge tone="good">Connected</Badge> : <Badge>Not connected</Badge>}
+            {ai.configured ? <Badge tone={ai.looksValid ? "good" : "warn"}>{ai.looksValid ? "Key added" : "Check key"}</Badge> : <Badge>Not connected</Badge>}
           </li>
           <li className="flex flex-wrap items-center justify-between gap-2">
             <span>

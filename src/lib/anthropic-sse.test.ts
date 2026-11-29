@@ -111,3 +111,17 @@ describe("search location fallback", () => {
     expect(isLocationRejection(401, "country")).toBe(false);
   });
 });
+
+describe("API key paste mistakes", () => {
+  it("cleans quotes, variable names and line breaks, and shows only a fingerprint", async () => {
+    const { cleanApiKey, keyFingerprint } = await import("./anthropic-sse");
+    const k = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz-1234";
+    expect(cleanApiKey(`"${k}"`)).toBe(k);
+    expect(cleanApiKey(`ANTHROPIC_API_KEY=${k}`)).toBe(k);
+    expect(cleanApiKey(`export ANTHROPIC_API_KEY="${k}"\n`)).toBe(k);
+    expect(cleanApiKey(` ${k.slice(0, 20)}\n${k.slice(20)} `)).toBe(k);
+    expect(cleanApiKey(`Bearer ${k}`)).toBe(k);
+    expect(keyFingerprint(k)).toBe(`sk-ant-api…1234 (${k.length} characters)`);
+    expect(keyFingerprint(k)).not.toContain("abcdefghij");
+  });
+});

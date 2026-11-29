@@ -131,3 +131,12 @@ export async function lookupAddress(address: string): Promise<GeocodeResult> {
     return { error: "Couldn't reach the address lookup service. You can type the coordinates instead." };
   }
 }
+
+/** Settings → Integrations → Test connection (admins only). */
+export async function testClaudeConnection(): Promise<{ ok: boolean; message: string }> {
+  const me = await requireUser(["admin"]);
+  const { testConnection } = await import("@/lib/anthropic");
+  const r = await testConnection();
+  await audit(me.id, "integration_tested", { type: "settings" }, { ok: r.ok });
+  return r;
+}

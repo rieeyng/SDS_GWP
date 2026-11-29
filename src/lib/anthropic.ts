@@ -6,16 +6,18 @@
  * database. Without a key the app falls back to the copy/paste research route.
  */
 import "server-only";
-import { applyEvent, isLocationRejection, newStreamState, splitSse, type StreamState, type StreamUpdate } from "./anthropic-sse";
+import { applyEvent, cleanApiKey, isLocationRejection, keyFingerprint, newStreamState, splitSse, type StreamState, type StreamUpdate } from "./anthropic-sse";
 
 export const DEFAULT_MODEL = "claude-sonnet-5-5";
 /** Web searches allowed per request — keeps each request short and the cost predictable. */
 export const SEARCHES_PER_REQUEST = 4;
 
 export function autoResearchConfig() {
-  const key = process.env.ANTHROPIC_API_KEY?.trim();
+  const key = cleanApiKey(process.env.ANTHROPIC_API_KEY);
   return {
     configured: !!key,
+    fingerprint: keyFingerprint(key),
+    looksValid: key.startsWith("sk-ant-"),
     model: process.env.ANTHROPIC_MODEL?.trim() || DEFAULT_MODEL,
     baseUrl: (process.env.ANTHROPIC_BASE_URL?.trim() || "https://api.anthropic.com").replace(/\/$/, ""),
     key,
@@ -29,7 +31,8 @@ function friendlyHttpError(status: number, body: string) {
   } catch {
     msg = body.slice(0, 200);
   }
-  if (status === 401) return "The API key was rejected. Check ANTHROPIC_API_KEY in Netlify's environment variables.";
+  if (status === 401)
+    return `The API key was rejected${msg ? ` (${msg})` : ""}. Check ANTHROPIC_API_KEY in Netlify, then use Settings → Integrations → Test connection.`;
   if (status === 403) return `Access denied by the Claude API${msg ? `: ${msg}` : ""}. Web search may need to be enabled for your organization in the Claude Console.`;
   if (status === 429) return "The Claude API is rate-limiting requests or the account is out of credit. Wait a minute or check the Console's billing page.";
   if (status === 529 || status >= 500) return "The Claude API is busy right now. Please try again in a minute.";
@@ -107,4 +110,31 @@ export async function runResearch(prompt: string, signal: AbortSignal, onUpdate:
   }
   if (state.error) throw new Error(state.error);
   return state;
+}
+
+/** Checks the key with a free request (lists available models). Never runs a search. */
+export async function testConnection(): Promise<{ ok: boolean; message: string }> {
+  const cfg = autoResearchConfig();
+  if (!cfg.key) return { ok: false, message: "No ANTHROPIC_API_KEY is set in Netlify (or the site wasn't redeployed after adding it)." };
+  try {
+    const res = await fetch(`${cfg.baseUrl}/v1/models?limit=100`, {
+      headers: { "x-api-key": cfg.key, "anthropic-version": "2023-06-01" },
+      signal: AbortSignal.timeout(15_000),
+    });
+    const body = await res.text();
+    if (!res.ok) return { ok: false, message: friendlyHttpError(res.status, body) };
+    let models: string[] = [];
+    try {
+      models = ((JSON.parse(body) as { data?: { id: string }[] }).data ?? []).map((m) => m.id);
+    } catch {}
+    const hasModel = !models.length || models.includes(cfg.model);
+    return {
+      ok: hasModel,
+      message: hasModel
+        ? `Connected. The key works and the model ${cfg.model} is available.`
+        : `The key works, but the model ${cfg.model} isn't available to this account. Available: ${models.slice(0, 5).join(", ")}…`,
+    };
+  } catch {
+    return { ok: false, message: "Couldn't reach the Claude API. Please try again." };
+  }
 }
