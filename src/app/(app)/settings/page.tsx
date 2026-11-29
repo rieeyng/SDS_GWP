@@ -28,6 +28,16 @@ const ACTION_LABEL: Record<string, string> = {
   feedback_removed: "Removed feedback",
   decision_recorded: "Recorded a decision",
   decision_removed: "Removed a decision",
+  event_planned: "Started planning an event",
+  requirements_updated: "Changed event requirements",
+  options_added: "Added options to a comparison",
+  option_updated: "Edited an option's details",
+  option_shortlisted: "Shortlisted an option",
+  option_unshortlisted: "Removed an option from the shortlist",
+  option_rejected: "Rejected an option",
+  option_restored: "Restored a rejected option",
+  option_removed: "Removed an option",
+  event_cancelled: "Cancelled an event",
 };
 
 export default async function SettingsPage() {

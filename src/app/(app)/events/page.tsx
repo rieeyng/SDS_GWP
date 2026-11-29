@@ -29,7 +29,7 @@ export default async function EventsPage({ searchParams }: PageProps<"/events">)
             <>
               <Link href="/events/import" className="btn-secondary"><FileSpreadsheet size={16} aria-hidden /> Import from Excel</Link>
               <Link href="/events/new" className="btn-secondary"><Plus size={16} aria-hidden /> Record a past event</Link>
-              <button className="btn-primary" disabled title="Available in Phase 2">Plan a new event</button>
+              <Link href="/events/plan" className="btn-primary">Plan a new event</Link>
             </>
           )
         }

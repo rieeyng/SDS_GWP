@@ -3,9 +3,9 @@
 Internal web app for planning the quarterly team event (AWP): company memory of past events,
 budget and taxi checks, venue research, email drafts for Knox, team polls and booking records.
 
-**Status:** Phases 0–1 complete — app shell, settings, logins and roles, audit log, budget / taxi calculator,
-and company memory: record and edit past events, venues, costs, team feedback and decisions,
-with search, filters and an Excel import (template + preview). See the blueprint for the roadmap.
+**Status:** Phases 0–3 complete — settings, logins, company memory, new-event wizard, budget and taxi checks,
+ranking engine with comparison table, and real venue research (OpenStreetMap search, Claude research import,
+venue library). See the blueprint for the roadmap.
 
 ## How it runs
 

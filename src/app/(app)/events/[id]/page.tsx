@@ -11,6 +11,10 @@ import { round2, utilizationPercent } from "@/lib/calc/budget";
 import { Badge, Card, Money, PageHeader, Stat, cn } from "@/components/ui";
 import { EventForm } from "../event-form";
 import { DecisionForm, ExpenseForm, FeedbackForm } from "./forms";
+import { loadPlanning } from "@/lib/planning";
+import { PlanningWorkspace } from "./planning/workspace";
+
+const RECORD_STATUSES = ["completed", "archived", "cancelled"];
 
 const CATEGORY_LABEL: Record<string, string> = { venue: "Venue", food: "Food & drinks", activity: "Activity", transport: "Transport", other: "Other" };
 const DECISION_LABEL: Record<string, string> = { selected: "Chosen", rejected: "Rejected", shortlisted: "Shortlisted", note: "Note" };
@@ -29,6 +33,16 @@ export default async function EventWorkspace({ params, searchParams }: PageProps
   const user = await requireUser();
   const { id } = await params;
   const sp = await searchParams;
+
+  // Events still being planned open in the planning workspace (requirements, research, comparison).
+  const planning = await loadPlanning(id);
+  if (!planning) notFound();
+  if (!RECORD_STATUSES.includes(planning.event.status)) {
+    const t = sp.tab;
+    const tab = t === "research" || t === "requirements" || t === "compare" ? t : planning.options.length ? "compare" : "research";
+    return <PlanningWorkspace data={planning} tab={tab} editable={canEdit(user)} created={!!sp.created} />;
+  }
+
   const [data, opts, settings] = await Promise.all([getEvent(id), venueOptions(), getSettings()]);
   if (!data) notFound();
   const { event, venue, expenses, feedback, decisions } = data;

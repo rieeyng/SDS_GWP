@@ -182,6 +182,7 @@ export const venues = pgTable(
     rating: doublePrecision("rating"),
     reviewCount: integer("review_count"),
     excludeFromRecommendations: boolean("exclude_from_recommendations").notNull().default(false),
+    categories: jsonb("categories").$type<string[]>().notNull().default([]),
     notes: text("notes"),
     ...timestamps,
   },
@@ -229,6 +230,8 @@ export const events = pgTable(
     budgetIncludes: jsonb("budget_includes").$type<string[]>().notNull().default([]),
     activityDescription: text("activity_description"),
     activityCategories: jsonb("activity_categories").$type<string[]>().notNull().default([]),
+    mandatoryCategories: jsonb("mandatory_categories").$type<string[]>().notNull().default([]),
+    transportNotes: text("transport_notes"),
     instructions: text("instructions"),
     allowRevisits: boolean("allow_revisits").notNull().default(false),
     finalVenueId: uuid("final_venue_id").references(() => venues.id),
@@ -271,6 +274,18 @@ export const eventCandidates = pgTable(
     supplierStatus: supplierStatus("supplier_status").notNull().default("not_contacted"),
     shortlisted: boolean("shortlisted").notNull().default(false),
     excludedReason: text("excluded_reason"),
+    // How this option was found: "osm" | "claude_import" | "library" | "manual"
+    origin: text("origin").notNull().default("manual"),
+    // Price for THIS event, with where it came from (never invented)
+    pricePerPersonAed: doublePrecision("price_per_person_aed"),
+    priceBasis: pricingBasis("price_basis").notNull().default("net"),
+    priceUpliftPercent: doublePrecision("price_uplift_percent"),
+    priceSource: factSource("price_source"),
+    priceSourceUrl: text("price_source_url"),
+    packageDetails: text("package_details"),
+    // A taxi fare someone actually paid/checked overrides the estimate
+    fareOverrideAed: doublePrecision("fare_override_aed"),
+    notes: text("notes"),
     ...timestamps,
   },
   (t) => [uniqueIndex("event_candidates_event_venue_idx").on(t.eventId, t.venueId)]

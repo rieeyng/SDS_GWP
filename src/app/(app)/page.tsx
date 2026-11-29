@@ -3,6 +3,7 @@ import { ArrowRight, CheckCircle2, Circle, CircleDot } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { getSettings } from "@/lib/settings";
 import { dashboardCounts, listEvents } from "@/lib/queries";
+import { activeEvent } from "@/lib/planning";
 import { summarizeBudget } from "@/lib/calc/budget";
 import { maxRoadKmForFare } from "@/lib/calc/fare";
 import { EVENT_STATUS_LABEL } from "@/lib/labels";
@@ -13,16 +14,16 @@ export const metadata = { title: "Dashboard" };
 const PHASES = [
   { name: "Phase 0", label: "App shell, settings, logins", status: "done" },
   { name: "Phase 1", label: "Company memory & event history", status: "done" },
-  { name: "Phase 2", label: "Requirements, budget & ranking", status: "current" },
-  { name: "Phase 3", label: "Real venue research", status: "later" },
-  { name: "Phase 4", label: "Email drafts & supplier quotes", status: "later" },
+  { name: "Phase 2", label: "Requirements, budget & ranking", status: "done" },
+  { name: "Phase 3", label: "Real venue research", status: "done" },
+  { name: "Phase 4", label: "Email drafts & supplier quotes", status: "current" },
   { name: "Phase 5", label: "Team poll", status: "later" },
   { name: "Phase 6", label: "Booking, close-out & reports", status: "later" },
 ] as const;
 
 export default async function Dashboard({ searchParams }: PageProps<"/">) {
   const user = await requireUser();
-  const [settings, counts, events, sp] = await Promise.all([getSettings(), dashboardCounts(), listEvents(), searchParams]);
+  const [settings, counts, events, sp, planning] = await Promise.all([getSettings(), dashboardCounts(), listEvents(), searchParams, activeEvent()]);
   const budget = summarizeBudget({
     headcount: settings.defaultHeadcount,
     budgetPerPersonUsd: settings.budgetPerPersonUsd,
@@ -32,7 +33,6 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
     returnTripReimbursed: settings.returnTripReimbursed,
   });
   const reachKm = maxRoadKmForFare(settings.taxiLimitOneWayAed, settings);
-  const active = events.find((e) => !["completed", "archived", "cancelled"].includes(e.status));
   const past = events.filter((e) => e.status === "completed");
 
   const todos: { text: string; href: string; done: boolean }[] = [
@@ -53,21 +53,25 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <Card title="Current event" className="lg:col-span-2">
-          {active ? (
-            <div className="flex items-center justify-between gap-4">
+          {planning ? (
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <div className="font-medium">{active.name}</div>
-                <Badge tone="accent">{EVENT_STATUS_LABEL[active.status]}</Badge>
+                <div className="font-medium">{planning.event.name}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-sm text-muted">
+                  <Badge tone="accent">{EVENT_STATUS_LABEL[planning.event.status]}</Badge>
+                  <span>{planning.options} option{planning.options === 1 ? "" : "s"} · {planning.shortlisted} shortlisted</span>
+                  {planning.event.preferredDate && <span>· {planning.event.preferredDate}</span>}
+                </div>
               </div>
-              <Link href={`/events/${active.id}`} className="btn-secondary">Open</Link>
+              <Link href={`/events/${planning.event.id}`} className="btn-primary">Continue planning</Link>
             </div>
           ) : (
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="font-medium">No event in planning yet</p>
-                <p className="text-sm text-muted">The requirements wizard for the next event arrives in Phase 2. Meanwhile, build up company memory.</p>
+                <p className="text-sm text-muted">Start the next quarter: requirements, research and a ranked comparison.</p>
               </div>
-              <button className="btn-primary" disabled title="Available in Phase 2">Plan a new event</button>
+              {user.role === "viewer" ? null : <Link href="/events/plan" className="btn-primary">Plan a new event</Link>}
             </div>
           )}
         </Card>
