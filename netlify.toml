@@ -1,0 +1,6 @@
+# Netlify reads this file automatically.
+# The build first applies any database changes (migrations + default data),
+# then builds the Next.js app.
+[build]
+  command = "npm run netlify-build"
+  publish = ".next"
