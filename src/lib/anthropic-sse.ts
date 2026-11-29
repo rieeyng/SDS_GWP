@@ -86,3 +86,8 @@ export function applyEvent(state: StreamState, ev: { event: string; data: string
   }
   return null;
 }
+
+/** True when the API rejected the web search location (so it's worth retrying without it). */
+export function isLocationRejection(status: number, body: string) {
+  return status === 400 && /user_location|country|city|region|timezone/i.test(body);
+}

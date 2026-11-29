@@ -102,3 +102,12 @@ describe("tailored research brief", () => {
     expect(b).toContain("a great option a bit further away is still welcome");
   });
 });
+
+describe("search location fallback", () => {
+  it("recognises the API rejecting the search location", async () => {
+    const { isLocationRejection } = await import("./anthropic-sse");
+    expect(isLocationRejection(400, '{"error":{"message":"tools.0.web_search_20250305: Country code AE is not supported."}}')).toBe(true);
+    expect(isLocationRejection(400, '{"error":{"message":"max_tokens: too large"}}')).toBe(false);
+    expect(isLocationRejection(401, "country")).toBe(false);
+  });
+});
