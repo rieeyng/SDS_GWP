@@ -15,6 +15,19 @@ const ACTION_LABEL: Record<string, string> = {
   user_invited: "Added a user",
   user_updated: "Changed a user's role or access",
   password_reset: "Reset a password",
+  venue_created: "Added a venue",
+  venue_updated: "Edited a venue",
+  venue_excluded: "Excluded a venue from recommendations",
+  venue_allowed: "Allowed a venue in recommendations",
+  event_created: "Recorded an event",
+  event_updated: "Edited an event",
+  events_imported: "Imported past events",
+  expense_added: "Added a cost",
+  expense_removed: "Removed a cost",
+  feedback_added: "Added feedback",
+  feedback_removed: "Removed feedback",
+  decision_recorded: "Recorded a decision",
+  decision_removed: "Removed a decision",
 };
 
 export default async function SettingsPage() {

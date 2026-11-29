@@ -3,9 +3,9 @@
 Internal web app for planning the quarterly team event (AWP): company memory of past events,
 budget and taxi checks, venue research, email drafts for Knox, team polls and booking records.
 
-**Status:** Phase 0 complete — app shell, all pages, working Settings, logins and roles, audit log,
-company memory database (with the Q3 2026 Andaz Dubai The Palm event), and the budget / taxi fare
-calculator. See the blueprint for the full roadmap.
+**Status:** Phases 0–1 complete — app shell, settings, logins and roles, audit log, budget / taxi calculator,
+and company memory: record and edit past events, venues, costs, team feedback and decisions,
+with search, filters and an Excel import (template + preview). See the blueprint for the roadmap.
 
 ## How it runs
 

@@ -11,9 +11,9 @@ import { Badge, Card, Money, PageHeader, Stat } from "@/components/ui";
 export const metadata = { title: "Dashboard" };
 
 const PHASES = [
-  { name: "Phase 0", label: "App shell, settings, logins", status: "current" },
-  { name: "Phase 1", label: "Company memory & event history", status: "next" },
-  { name: "Phase 2", label: "Requirements, budget & ranking", status: "later" },
+  { name: "Phase 0", label: "App shell, settings, logins", status: "done" },
+  { name: "Phase 1", label: "Company memory & event history", status: "done" },
+  { name: "Phase 2", label: "Requirements, budget & ranking", status: "current" },
   { name: "Phase 3", label: "Real venue research", status: "later" },
   { name: "Phase 4", label: "Email drafts & supplier quotes", status: "later" },
   { name: "Phase 5", label: "Team poll", status: "later" },
@@ -39,7 +39,7 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
     { text: "Confirm the office location on the map", href: "/settings#office", done: settings.officeLocationConfirmed },
     { text: "Review company defaults (budget, taxi limit, weights)", href: "/settings", done: false },
     { text: "Add colleagues who will help organize", href: "/users", done: counts.activeUsers > 1 },
-    { text: "Add older events when records are available (Phase 1)", href: "/events", done: false },
+    { text: "Add older events (record one, or import from Excel)", href: "/events/import", done: past.length > 1 },
   ];
 
   return (
@@ -65,7 +65,7 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="font-medium">No event in planning yet</p>
-                <p className="text-sm text-muted">Creating the Q1 2027 event with the requirements wizard arrives in Phase 2.</p>
+                <p className="text-sm text-muted">The requirements wizard for the next event arrives in Phase 2. Meanwhile, build up company memory.</p>
               </div>
               <button className="btn-primary" disabled title="Available in Phase 2">Plan a new event</button>
             </div>
@@ -132,8 +132,10 @@ export default async function Dashboard({ searchParams }: PageProps<"/">) {
           <ol className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {PHASES.map((p) => (
               <li key={p.name} className="flex items-start gap-2 text-sm">
-                {p.status === "current" ? (
-                  <CircleDot size={16} className="mt-0.5 shrink-0 text-accent" aria-hidden />
+                {p.status === "done" ? (
+                  <CheckCircle2 size={16} className="mt-0.5 shrink-0 text-good" aria-label="Done" />
+                ) : p.status === "current" ? (
+                  <CircleDot size={16} className="mt-0.5 shrink-0 text-accent" aria-label="Next" />
                 ) : (
                   <Circle size={16} className="mt-0.5 shrink-0 text-muted" aria-hidden />
                 )}

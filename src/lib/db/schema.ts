@@ -212,6 +212,7 @@ export const events = pgTable(
     year: integer("year"),
     status: eventStatus("status").notNull().default("draft"),
     preferredDate: date("preferred_date"),
+    eventDate: date("event_date"), // the date it actually happened (past events)
     alternativeDates: jsonb("alternative_dates").$type<string[]>().notNull().default([]),
     durationHours: doublePrecision("duration_hours"),
     headcount: integer("headcount"),
@@ -227,6 +228,7 @@ export const events = pgTable(
     totalBudgetUsd: doublePrecision("total_budget_usd"),
     budgetIncludes: jsonb("budget_includes").$type<string[]>().notNull().default([]),
     activityDescription: text("activity_description"),
+    activityCategories: jsonb("activity_categories").$type<string[]>().notNull().default([]),
     instructions: text("instructions"),
     allowRevisits: boolean("allow_revisits").notNull().default(false),
     finalVenueId: uuid("final_venue_id").references(() => venues.id),
@@ -411,6 +413,7 @@ export const feedback = pgTable("feedback", {
     .references(() => events.id, { onDelete: "cascade" }),
   venueId: uuid("venue_id").references(() => venues.id),
   rating: integer("rating"),
+  respondent: text("respondent"), // optional: who gave it, or "Team summary"
   comments: text("comments"),
   wouldReturn: boolean("would_return"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
